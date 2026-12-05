@@ -86,8 +86,12 @@ if pcode.use_nvimtree then
 				--		},
 				--	},
 				icons = {
+					git_placement = "right_align",
+					modified_placement = "right_align",
+					diagnostics_placement = "right_align",
+					bookmarks_placement = "right_align",
 					webdev_colors = true,
-					git_placement = "before",
+					-- git_placement = "before",
 					padding = " ",
 					symlink_arrow = " ➛ ",
 					show = {
@@ -100,16 +104,6 @@ if pcode.use_nvimtree then
 						default = icons.ui.Text,
 						symlink = icons.ui.FileSymlink,
 						bookmark = icons.ui.BookMark,
-						--[[  folder = {
-              arrow_closed = icons.ui.ChevronShortRight,
-              arrow_open = icons.ui.ChevronShortDown,
-              default = icons.ui.Folder,
-              open = icons.ui.FolderOpen,
-              empty = icons.ui.EmptyFolder,
-              empty_open = icons.ui.EmptyFolderOpen,
-              symlink = icons.ui.FolderSymlink,
-              symlink_open = icons.ui.FolderOpen,
-            }, ]]
 						folder = {
 							arrow_closed = icons.ui.TriangleShortArrowRight,
 							arrow_open = icons.ui.TriangleShortArrowDown,

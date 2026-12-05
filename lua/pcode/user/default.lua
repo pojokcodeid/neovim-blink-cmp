@@ -98,5 +98,5 @@ pcode.themes = {
 pcode.transparent = false
 pcode.localcode = false
 pcode.snippets_path = vim.fn.stdpath("config") .. "/mysnippets"
-pcode.use_nvimtree = false
-pcode.nvimtree_float = true
+pcode.use_nvimtree = true
+pcode.nvimtree_float=true
