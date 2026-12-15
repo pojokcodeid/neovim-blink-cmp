@@ -98,9 +98,16 @@ keymap("n", "<M-Up>", "<cmd>m-2<cr>", opts)
 keymap("i", "<M-Up>", "<cmd>m-2<cr>", opts)
 
 -- Tetap dalam indent mode saat indenting di Visual Mode
-keymap("v", "<", "<gv", opts)
-keymap("v", ">", ">gv", opts)
+local function shift(dir)
+	return function()
+		local view = vim.fn.winsaveview()
+		vim.cmd("normal! " .. dir .. "gv")
+		vim.fn.winrestview(view)
+	end
+end
 
+keymap("x", ">", shift(">"), opts)
+keymap("x", "<", shift("<"), opts)
 -- ============================================================================
 -- 5. Commenting (Ctrl + /)
 -- ============================================================================
