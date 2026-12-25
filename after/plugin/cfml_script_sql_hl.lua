@@ -111,6 +111,105 @@ local function is_sql(prefix, s)
 	return s:find("^%s*,?%s*[%a_][%w_]*%.[%a_][%w_]*[%s,]") ~= nil
 end
 
+-- ─── Pemindai string CFML ───────────────────────────────────────────────
+-- Membaca string mulai dari kutip pembuka di posisi `open`, termasuk ekspresi
+-- #...# (boleh multi-baris) yang berisi string lagi, mis. #x ? "AND ..." : ""#
+local function scan_string(text, open)
+	local quote = text:sub(open, open)
+	local str = { open = open, holes = {}, children = {} }
+	local i, n = open + 1, #text
+	while i <= n do
+		local c = text:sub(i, i)
+		if c == quote then
+			if text:sub(i + 1, i + 1) ~= quote then
+				str.close = i
+				return str
+			end
+			i = i + 2 -- kutip ganda = escape
+		elseif c == "#" then
+			if text:sub(i + 1, i + 1) == "#" then
+				i = i + 2 -- ## = tanda pagar biasa
+			else
+				local j = i + 1
+				while j <= n do
+					local d = text:sub(j, j)
+					if d == "#" then
+						break
+					elseif d == '"' or d == "'" then
+						local child = scan_string(text, j)
+						if not child then
+							return nil
+						end
+						str.children[#str.children + 1] = child
+						j = child.close
+					end
+					j = j + 1
+				end
+				if j > n then
+					return nil
+				end
+				str.holes[#str.holes + 1] = { i, j }
+				i = j + 1
+			end
+		else
+			i = i + 1
+		end
+	end
+	return nil
+end
+
+-- isi string tanpa bagian #...#
+local function literal_text(text, str)
+	local parts, cur = {}, str.open + 1
+	for _, h in ipairs(str.holes) do
+		parts[#parts + 1] = text:sub(cur, h[1] - 1)
+		cur = h[2] + 1
+	end
+	parts[#parts + 1] = text:sub(cur, str.close - 1)
+	return table.concat(parts, " ")
+end
+
+-- string di dalam #...# milik query SQL: cukup dilihat kata/tanda awalnya
+local function is_nested_sql(s)
+	if s:match("^%s*,") then
+		return true
+	end
+	local first = (s:match("^%s*(%a+)%s") or ""):lower()
+	return vim.tbl_contains(SQL_START, first) or vim.tbl_contains(FRAG_START, first)
+end
+
+-- true kalau file bergaya script (isi pertama setelah komentar bukan tag)
+local function is_script(text)
+	local t = text:gsub("<!%-%-%-.-%-%-%->", ""):gsub("/%*.-%*/", ""):gsub("//[^\n]*", "")
+	return t:match("^%s*([^%s])") ~= "<"
+end
+
+-- semua string tingkat teratas, komentar dilewati (tidak bergantung parser)
+local function lex_strings(text)
+	local list, i, n = {}, 1, #text
+	while i <= n do
+		local c = text:sub(i, i)
+		local stop
+		if text:sub(i, i + 1) == "//" then
+			stop = text:find("\n", i, true) or n
+		elseif text:sub(i, i + 1) == "/*" then
+			local _, e = text:find("*/", i + 2, true)
+			stop = e or n
+		elseif text:sub(i, i + 4) == "<!---" then
+			local _, e = text:find("--->", i + 5, true)
+			stop = e or n
+		elseif c == '"' or c == "'" then
+			local str = scan_string(text, i)
+			if str then
+				list[#list + 1] = str
+				stop = str.close
+			end
+		end
+		i = (stop or i) + 1
+	end
+	return list
+end
+
 local P = { base = 240, sql = 250, ident = 253, str = 260, comment = 265, hash = 330 }
 
 local query_cache
@@ -180,19 +279,8 @@ local function apply(buf)
 
 	local raw_mark = mark
 
-	local function color_sql(r1, r2)
-		-- rentang #...# (ekspresi CFML): dikembalikan ke highlight CFML standar
-		local hashes = {}
-		local hp = r1
-		while true do
-			local hs, he = text:find("#[^#\n]+#", hp)
-			if not hs or hs > r2 then
-				break
-			end
-			hashes[#hashes + 1] = { hs, he }
-			hp = he + 1
-		end
-
+	-- hashes = rentang #...# (ekspresi CFML) yang tidak boleh diwarnai sebagai SQL
+	local function color_sql(r1, r2, hashes)
 		-- mark khusus SQL: lewati bagian yang berada di dalam #...#
 		local function mark(s, e, hl, prio)
 			local cur = s
@@ -337,21 +425,58 @@ local function apply(buf)
 		end
 	end
 
+	local function color_string(str, parent_is_sql, prefix)
+		local body = literal_text(text, str)
+		local sql
+		if parent_is_sql then
+			sql = is_nested_sql(body) or looks_like_sql(body)
+		else
+			sql = is_sql(prefix, body)
+		end
+		if sql and str.close - str.open > 1 then
+			color_sql(str.open + 1, str.close - 1, str.holes)
+		end
+		for _, child in ipairs(str.children) do
+			-- "yyyy-mm-dd" dsb. tetap string biasa
+			color_string(child, sql or parent_is_sql, "")
+		end
+	end
+
+	if is_script(text) then
+		for _, str in ipairs(lex_strings(text)) do
+			local row, col = pos(str.open - 1)
+			color_string(str, false, lines[row + 1]:sub(1, col))
+		end
+		return
+	end
+
+	-- kumpulkan posisi awal semua string, lalu proses berurutan dari atas
+	local found = {}
 	parser:for_each_tree(function(tree, ltree)
 		if ltree:lang() ~= "cfscript" then
 			return
 		end
 		for _, node in q:iter_captures(tree:root(), buf) do
-			local sr, sc, er, ec = node:range()
-			-- isi string tanpa tanda kutip
-			local r1 = off(sr, sc) + 1
-			local r2 = off(er, ec - 1) - 1
-			local prefix = (lines[sr + 1] or ""):sub(1, sc)
-			if r2 > r1 and is_sql(prefix, text:sub(r1, r2)) then
-				color_sql(r1, r2)
-			end
+			local sr, sc = node:range()
+			found[#found + 1] = { open = off(sr, sc), prefix = (lines[sr + 1] or ""):sub(1, sc) }
 		end
 	end)
+	table.sort(found, function(x, y)
+		return x.open < y.open
+	end)
+
+	local done = 0
+	for _, f in ipairs(found) do
+		local c = text:sub(f.open, f.open)
+		-- string di dalam string yang sudah diproses dilewati
+		if f.open > done and (c == '"' or c == "'") then
+			local str = scan_string(text, f.open)
+			if str then
+				done = str.close
+				color_string(str, false, f.prefix)
+			end
+		end
+	end
 end
 
 local group = vim.api.nvim_create_augroup("CfmlScriptSql", { clear = true })
