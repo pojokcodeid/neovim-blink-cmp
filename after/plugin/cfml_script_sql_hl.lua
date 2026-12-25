@@ -9,6 +9,7 @@ local ns = vim.api.nvim_create_namespace("cfml_script_sql")
 
 -- ─── Warna (default = true: tidak menimpa definisi di file lain) ────────
 local SQL_LINKS = {
+	CfmlSqlText = "@punctuation.delimiter",
 	CfmlSqlKeyword = "@keyword",
 	CfmlSqlFunction = "@function.call",
 	CfmlSqlNumber = "@number",
@@ -93,7 +94,24 @@ local function looks_like_sql(s)
 	return false
 end
 
-local P = { sql = 250, ident = 253, str = 260, comment = 265, hash = 330 }
+-- prefix = teks di baris yang sama sebelum tanda kutip pembuka
+local function is_sql(prefix, s)
+	if looks_like_sql(s) then
+		return true
+	end
+	-- string yang di-assign / di-append ke variabel bernama *query* atau *sql*
+	local lhs = prefix:match("([%w_%.]+)%s*&?=[^=({]*$")
+	if lhs then
+		lhs = lhs:lower()
+		if lhs:find("query") or lhs:find("sql") then
+			return true
+		end
+	end
+	-- daftar kolom: "tabel.kolom ..." atau ", tabel.kolom, ..."
+	return s:find("^%s*,?%s*[%a_][%w_]*%.[%a_][%w_]*[%s,]") ~= nil
+end
+
+local P = { base = 240, sql = 250, ident = 253, str = 260, comment = 265, hash = 330 }
 
 local query_cache
 local function get_query()
@@ -193,6 +211,9 @@ local function apply(buf)
 				raw_mark(cur, e, hl, prio)
 			end
 		end
+
+		-- warna dasar seluruh isi query (menimpa hijau string)
+		mark(r1, r2, "CfmlSqlText", P.base)
 
 		-- :parameter
 		local p = r1
@@ -325,7 +346,8 @@ local function apply(buf)
 			-- isi string tanpa tanda kutip
 			local r1 = off(sr, sc) + 1
 			local r2 = off(er, ec - 1) - 1
-			if r2 > r1 and looks_like_sql(text:sub(r1, r2)) then
+			local prefix = (lines[sr + 1] or ""):sub(1, sc)
+			if r2 > r1 and is_sql(prefix, text:sub(r1, r2)) then
 				color_sql(r1, r2)
 			end
 		end
