@@ -174,7 +174,7 @@ if pcode.use_nvimtree then
 							local screen_w = vim.opt.columns:get()
 							---@diagnostic disable-next-line: undefined-field
 							local screen_h = vim.opt.lines:get() - vim.opt.cmdheight:get()
-							local window_w = screen_w * 0.5
+							local window_w = screen_w * 0.3
 							local window_h = screen_h * 0.9
 							local window_w_int = math.floor(window_w)
 							local window_h_int = math.floor(window_h)
